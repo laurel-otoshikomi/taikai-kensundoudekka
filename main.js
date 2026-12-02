@@ -6,6 +6,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
 import {
     getTotalCountPrizeRankings as getTotalCountPrizeRankingsFromRows,
+    getBiggestPrizeCatches,
     sortRankingRows
 } from './src/ranking-core.js'
 
@@ -24,6 +25,7 @@ let REALTIME_ENABLED = true; // リアルタイム更新フラグ
 let REALTIME_SUBSCRIPTION = null; // Supabaseリアルタイム購読
 let RANKING_DISPLAY_COUNT = 10; // 順位表示件数（初期: 10位まで）
 let FULL_RANKING = []; // 全ランキングデータ
+let biggestPrizeCatches = [];
 
 console.log('🎣 システム起動');
 
@@ -1355,6 +1357,8 @@ async function loadRanking() {
     updateTournamentSummary(catches, 0);
     
     if (catches.length === 0) {
+        FULL_RANKING = [];
+        biggestPrizeCatches = [];
         document.getElementById('ranking-list').innerHTML = '<div class="empty-state">まだ釣果がありません</div>';
         document.getElementById('biggest-fish-list').innerHTML = '<div class="empty-state">まだ釣果がありません</div>';
         document.getElementById('smallest-fish-list').innerHTML = '<div class="empty-state">まだ釣果がありません</div>';
@@ -1432,6 +1436,7 @@ async function loadRanking() {
     
     // グローバルに保存
     FULL_RANKING = ranking;
+    biggestPrizeCatches = getBiggestPrizeCatches(catches, ranking);
     updateTournamentSummary(catches, ranking.length);
     
     console.log('✅ ランキング計算完了:', ranking.length, '人');
@@ -1440,7 +1445,7 @@ async function loadRanking() {
     const showBiggestFish = document.getElementById('show-biggest-fish')?.checked ?? true;
     if (showBiggestFish) {
         document.querySelector('.prize-grid')?.style.setProperty('display', 'grid');
-        renderBiggestFish(ranking, playerMap);
+        renderBiggestFish(biggestPrizeCatches, playerMap);
     } else {
         document.getElementById('biggest-fish-list').closest('.card').style.display = 'none';
     }
@@ -1510,28 +1515,10 @@ function formatSummaryTime(dateString) {
 }
 
 // 大物賞を表示
-function renderBiggestFish(ranking, playerMap) {
+function renderBiggestFish(top3, playerMap) {
     const card = document.getElementById('biggest-fish-list').closest('.card');
     card.style.display = 'block';
     
-    const rankingOrder = getMainRankingOrderMap(ranking);
-    const biggestRanking = [...ranking].sort((a, b) => {
-        // 長寸が同じ場合は、重量記載が両方にあれば重量、未記載があれば大会順位で判定
-        if (b.max_len === a.max_len) {
-            return compareBiggestPrizeTie(a, b, rankingOrder);
-        }
-        return b.max_len - a.max_len;
-    });
-    const displayedZekkens = new Set();
-    const top3 = [];
-    
-    for (const r of biggestRanking) {
-        if (!displayedZekkens.has(r.zekken)) {
-            top3.push(r);
-            displayedZekkens.add(r.zekken);
-            if (top3.length === 3) break;
-        }
-    }
     
     const container = document.getElementById('biggest-fish-list');
     container.innerHTML = top3.map((r, index) => {
@@ -1582,7 +1569,7 @@ function renderBiggestFish(ranking, playerMap) {
                 <div class="ranking-stats">
                     <div class="stat">
                         <div class="stat-label" style="font-size: 12px; color: ${textColor}; opacity: 0.9;">最大長寸</div>
-                        <div class="stat-value" style="color: ${textColor}; font-size: 20px; font-weight: bold;">${r.max_len.toFixed(1)}cm</div>
+                        <div class="stat-value" style="color: ${textColor}; font-size: 20px; font-weight: bold;">${Number(r.length).toFixed(1)}cm</div>
                     </div>
                 </div>
             </div>
@@ -3012,6 +2999,7 @@ window.exportResults = async function() {
     try {
         // データを取得
         const ranking = FULL_RANKING || [];
+        const biggestCatches = biggestPrizeCatches;
         const players = ALL_PLAYERS || [];
         
         if (ranking.length === 0) {
@@ -3031,7 +3019,6 @@ window.exportResults = async function() {
         }
         
         // 特別賞データを取得（3位まで）
-        const biggestCatches = await getBiggestCatches(3);
         const smallestCatches = await getSmallestCatches(3);
         const totalCountPrizes = getTotalCountPrizeRankings(3);
         
@@ -3285,6 +3272,7 @@ window.exportPDF = async function() {
         await setupPdfJapaneseFont(doc);
 
         const ranking = FULL_RANKING || [];
+        const biggestCatches = biggestPrizeCatches;
         const players = ALL_PLAYERS || [];
 
         if (ranking.length === 0) {
@@ -3380,7 +3368,6 @@ window.exportPDF = async function() {
         });
 
         const prizeRows = [];
-        const biggestCatches = await getBiggestCatches(3);
         biggestCatches.forEach((c, index) => {
             const player = players.find(p => p.zekken === c.zekken) || {};
             prizeRows.push([
@@ -3500,77 +3487,6 @@ function getTotalCountPrizeRankings(limit = 3) {
     return getTotalCountPrizeRankingsFromRows(FULL_RANKING, limit);
 }
 
-function getMainRankingOrderMap(ranking = FULL_RANKING) {
-    const order = new Map();
-    (ranking || []).forEach((row, index) => {
-        order.set(Number(row.zekken), index);
-    });
-    return order;
-}
-
-function compareByMainRanking(zekkenA, zekkenB, rankingOrder = getMainRankingOrderMap()) {
-    const rankA = rankingOrder.has(Number(zekkenA)) ? rankingOrder.get(Number(zekkenA)) : Number.MAX_SAFE_INTEGER;
-    const rankB = rankingOrder.has(Number(zekkenB)) ? rankingOrder.get(Number(zekkenB)) : Number.MAX_SAFE_INTEGER;
-    return rankA - rankB;
-}
-
-function getRecordedWeight(item) {
-    const weight = Number(item.weight ?? item.max_weight ?? 0);
-    return weight > 0 ? weight : null;
-}
-
-function compareBiggestPrizeTie(a, b, rankingOrder = getMainRankingOrderMap()) {
-    const weightA = getRecordedWeight(a);
-    const weightB = getRecordedWeight(b);
-
-    if (weightA !== null && weightB !== null && weightA !== weightB) {
-        return weightB - weightA;
-    }
-
-    const mainRankingDiff = compareByMainRanking(a.zekken, b.zekken, rankingOrder);
-    if (mainRankingDiff !== 0) return mainRankingDiff;
-
-    if (weightA !== null && weightB !== null) {
-        return weightB - weightA;
-    }
-
-    return Number(a.zekken) - Number(b.zekken);
-}
-
-async function getBiggestCatches(limit = 3) {
-    const { data, error } = await client
-        .from('catches')
-        .select('*')
-        .eq('tournament_id', CURRENT_TOURNAMENT_ID)
-        .order('length', { ascending: false })
-        .order('weight', { ascending: false });
-    
-    if (error || !data || data.length === 0) return [];
-    
-    // 同一人物は最大長寸の釣果だけを代表にする
-    const bestCatchByZekken = new Map();
-    const seenZekkens = new Set();
-    for (const catch_ of data) {
-        if (!seenZekkens.has(catch_.zekken)) {
-            bestCatchByZekken.set(catch_.zekken, catch_);
-            seenZekkens.add(catch_.zekken);
-        }
-    }
-    
-    const rankingOrder = getMainRankingOrderMap();
-    return [...bestCatchByZekken.values()]
-        .sort((a, b) => {
-            if (b.length !== a.length) return b.length - a.length;
-            return compareBiggestPrizeTie(a, b, rankingOrder);
-        })
-        .slice(0, limit);
-}
-
-// 大物賞データ取得（1位のみ - 後方互換性）
-async function getBiggestCatch() {
-    const results = await getBiggestCatches(1);
-    return results.length > 0 ? results[0] : null;
-}
 
 // 最小寸賞データ取得（上位3位まで、重複なし）
 async function getSmallestCatches(limit = 3) {
