@@ -124,26 +124,41 @@
             border-radius: 8px;
         }
 
+        .management-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 12px 0;
+            border-bottom: 1px solid rgba(128,128,128,.4);
+        }
+        .management-row button { width: auto; min-height: 44px; }
+        .management-row:last-child button { flex: 1; }
+        .management-row label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+        #hide-ranking { width: 22px; height: 22px; }
+
         .tournament-summary {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 10px;
-            margin-bottom: 18px;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            margin-bottom: 14px;
+            color: var(--heading-color);
+            font-variant-numeric: tabular-nums;
         }
 
         .summary-item {
-            padding: 12px;
-            border-radius: 10px;
-            background: rgba(255, 255, 255, 0.1);
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            min-height: 74px;
+            text-align: center;
+            overflow-wrap: anywhere;
+        }
+
+        .summary-item + .summary-item {
+            border-left: 1px solid rgba(128, 128, 128, 0.5);
         }
 
         .summary-label {
             display: block;
-            font-size: 11px;
+            font-size: 14px;
             color: var(--heading-color);
-            opacity: 0.78;
             margin-bottom: 5px;
         }
 
@@ -155,12 +170,37 @@
             line-height: 1.15;
         }
 
-        .summary-note {
-            display: block;
-            margin-top: 4px;
-            font-size: 11px;
-            color: var(--heading-color);
-            opacity: 0.72;
+        .summary-meta {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 4px 12px;
+            margin-top: 12px;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+
+        #tournament-page .header {
+            padding: 0 0 6px;
+            overflow-wrap: anywhere;
+        }
+
+        #tournament-page .header > div {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 0 10px !important;
+        }
+
+        #tournament-page .header > div > div:not(#login-status) {
+            order: 1;
+            width: 100%;
+        }
+
+        #tournament-page .logo[src=""] {
+            display: none !important;
         }
         
         .input-group {
@@ -407,8 +447,16 @@
                 grid-template-columns: 1fr !important;
             }
 
-            .tournament-summary {
-                grid-template-columns: repeat(2, 1fr);
+            #tournament-page .tabs {
+                display: grid;
+                grid-template-columns: 1fr 1.65fr 1fr;
+                gap: 5px;
+                margin-bottom: 12px;
+            }
+
+            #tournament-page .tab {
+                min-height: 44px;
+                padding: 6px 2px;
             }
             
             /* ランキングアイテムのフォントサイズ削減 */
@@ -534,14 +582,14 @@
     <div id="tournament-page" style="display: none;">
         <div class="container">
             <div class="header">
-                <div style="position: relative; padding: 60px 20px 20px; min-height: 100px;">
+                <div>
                     <!-- ロゴ（中央上部） -->
                     <div style="text-align: center; margin-bottom: 10px;">
                         <img class="logo" id="header-logo" src="" alt="Logo" style="max-height: 80px; max-width: 200px; display: block; margin: 0 auto;">
                     </div>
                     
                     <!-- トップに戻るボタン（左上） -->
-                    <button class="btn btn-primary" onclick="window.location.href='/'" style="padding: 8px 15px; font-size: 14px; position: absolute; top: 15px; left: 15px;">🏠 トップに戻る</button>
+                    <button class="btn btn-primary" onclick="window.location.href='/'" style="padding: 8px 15px; font-size: 14px; min-height: 44px;">🏠 トップに戻る</button>
                     
                     <!-- 大会名（中央） -->
                     <div style="text-align: center;">
@@ -550,7 +598,7 @@
                     </div>
                     
                     <!-- ログインステータス（右上） -->
-                    <div id="login-status" style="display: none; position: absolute; top: 15px; right: 15px; text-align: right;">
+                    <div id="login-status" style="display: none; text-align: right;">
                         <div style="font-size: 14px; color: var(--heading-color); margin-bottom: 5px;" id="login-status-text">ログイン中</div>
                         <button class="btn btn-danger" onclick="logout()" style="padding: 8px 15px; font-size: 14px;">ログアウト</button>
                     </div>
@@ -574,7 +622,7 @@
                             <!-- リアルタイム更新 -->
                             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px;">
                                 <input type="checkbox" id="realtime-toggle" checked onchange="toggleRealtimeUpdate()">
-                                <span>リアルタイム更新</span>
+                                <span>自動更新</span>
                             </label>
                             <!-- 手動更新ボタン -->
                             <button class="btn btn-primary" id="manual-refresh-btn" onclick="manualRefreshRanking()" style="display: none; padding: 8px 15px; font-size: 14px;">
@@ -595,22 +643,18 @@
                         <div class="summary-item">
                             <span class="summary-label">参加者</span>
                             <span class="summary-value" id="summary-players">-</span>
-                            <span class="summary-note">登録済み</span>
                         </div>
                         <div class="summary-item">
                             <span class="summary-label">検量済み</span>
                             <span class="summary-value" id="summary-scored-players">-</span>
-                            <span class="summary-note">釣果登録あり</span>
                         </div>
                         <div class="summary-item">
                             <span class="summary-label">総釣果</span>
                             <span class="summary-value" id="summary-catches">-</span>
-                            <span class="summary-note">累計枚数</span>
                         </div>
-                        <div class="summary-item">
-                            <span class="summary-label">最終更新</span>
-                            <span class="summary-value" id="summary-updated">-</span>
-                            <span class="summary-note" id="summary-rule">集計中</span>
+                        <div class="summary-meta">
+                            <span id="summary-rule">集計中</span>
+                            <span>最終検量 <span id="summary-updated">-</span></span>
                         </div>
                     </div>
                     
@@ -618,16 +662,7 @@
                     <div id="ranking-hidden-message" style="display: none; text-align: center; padding: 60px 20px; background: rgba(255,255,255,0.05); border-radius: 15px; border: 2px dashed rgba(255,255,255,0.3);">
                         <div style="font-size: 60px; margin-bottom: 20px;">🔒</div>
                         <h3 style="font-size: 24px; margin-bottom: 15px; color: #ffb3b3;">順位は現在非表示です</h3>
-                        <p style="font-size: 16px; color: #ccc; line-height: 1.6;">
-                            管理者により順位表が一時的に非表示に設定されています。<br>
-                            大会終了後に結果が発表されます。お楽しみに！
-                        </p>
-                        <div style="margin-top: 30px; padding: 20px; background: rgba(102,126,234,0.2); border-radius: 12px; border-left: 4px solid #667eea;">
-                            <p style="font-size: 14px; color: #ccc; margin: 0;">
-                                💡 ヒント: 釣果は引き続き登録できます。<br>
-                                順位が見えない分、ドキドキ感が増して盛り上がります！
-                            </p>
-                        </div>
+                        <p style="font-size: 16px; line-height: 1.6;"></p>
                     </div>
                     
                     <div id="ranking-list"></div>
@@ -663,11 +698,15 @@
                 <!-- ログインフォーム -->
                 <div id="login-box" class="card login-box">
                     <h2>🔐 ログイン</h2>
+                    <div id="operator-email-group" class="input-group" style="display: none;">
+                        <label for="operator-email">メールアドレス</label>
+                        <input type="email" id="operator-email" autocomplete="username">
+                    </div>
                     <div class="input-group">
                         <label>パスワード</label>
                         <input type="password" id="password-input" placeholder="運営者/管理者パスワード" onkeypress="if(event.key==='Enter') login()">
                     </div>
-                    <button class="btn btn-primary" onclick="login()">ログイン</button>
+                    <button id="operator-login" class="btn btn-primary" onclick="login()">ログイン</button>
                 </div>
 
                 <!-- 入力フォーム -->
@@ -770,7 +809,7 @@
                             <label>重量 (g)</label>
                             <input type="number" id="weight-input" placeholder="2100" onkeypress="if(event.key==='Enter') registerCatch()">
                         </div>
-                        <button class="btn btn-success" onclick="registerCatch()">登録する</button>
+                        <button id="register-catch" class="btn btn-success" onclick="registerCatch()">登録する</button>
                     </div>
 
                     <div class="card">
@@ -782,6 +821,21 @@
 
             <!-- 設定 -->
             <div id="settings-view" class="view">
+                <section class="card" id="tournament-management-card" style="display:none">
+                    <h2>大会の進行管理</h2>
+                    <div class="management-row">
+                        <div>大会状態：<strong id="tournament-status-display"></strong></div>
+                        <button id="toggle-tournament-btn" class="btn btn-primary" onclick="toggleTournamentStatus()">大会を終了</button>
+                    </div>
+                    <div class="management-row">
+                        <div>観戦画面の順位：<strong id="ranking-publication" aria-live="polite"></strong></div>
+                        <label><input type="checkbox" id="hide-ranking" onchange="toggleRankingVisibility()"> 順位と特別賞を非表示</label>
+                    </div>
+                    <div class="management-row">
+                        <button class="btn btn-primary" onclick="exportResults()">CSV出力</button>
+                        <button class="btn btn-primary" onclick="exportPDF()">PDF出力</button>
+                    </div>
+                </section>
                 <!-- 大会ルール設定 -->
 <div class="card" id="rule-settings-card" style="display: none;">
                     <h2>⚙️ 大会ルール設定</h2>
@@ -886,24 +940,6 @@
                         </div>
                     </div>
 
-                    <div style="background: rgba(255,107,107,0.15); padding: 15px; border-radius: 8px; margin: 20px 0; border: 2px solid rgba(255,107,107,0.3);">
-                        <h3 style="margin-bottom: 10px; font-size: 16px;">🔒 順位表の表示制御</h3>
-                        <p style="font-size: 13px; color: #ccc; margin-bottom: 15px;">
-                            大会終盤の盛り上がりのため、順位表示を一時的に非表示にできます<br>
-                            <span style="color: #ffb3b3;">※ 管理者以外は順位が見えなくなります</span>
-                        </p>
-                        
-                        <div class="checkbox-group">
-                            <input type="checkbox" id="hide-ranking" onchange="toggleRankingVisibility()">
-                            <label for="hide-ranking" style="font-weight: bold; color: #ffb3b3;">🚫 順位表を非表示にする（参加者から見えなくする）</label>
-                        </div>
-                        
-                        <div id="ranking-hidden-notice" style="display: none; margin-top: 15px; padding: 12px; background: rgba(255,107,107,0.2); border-radius: 8px; border-left: 4px solid #ff6b6b;">
-                            <strong style="color: #ffb3b3;">⚠️ 現在、順位表は非表示です</strong><br>
-                            <span style="font-size: 12px; color: #ccc;">管理者のみ順位を確認できます。参加者には「順位は集計中です」と表示されます。</span>
-                        </div>
-                    </div>
-
                     <div style="background: rgba(255,255,255,0.1); padding: 15px; border-radius: 8px; margin: 20px 0;">
                         <h3 style="margin-bottom: 10px; font-size: 16px;">📋 同点時の判定順位</h3>
                         <p style="font-size: 13px; color: #ccc; margin-bottom: 15px;">大会ルールで同点の場合、以下の優先順位で順位を決定します</p>
@@ -952,36 +988,11 @@
                     <button class="btn btn-primary" onclick="copyTournamentURL()" style="width: 100%;">📋 URLをコピー</button>
                 </div>
 
-                <!-- 大会管理 -->
-                <div class="card" id="tournament-management-card" style="display: none;">
-                    <h2>🎮 大会管理</h2>
-                    
-                    <div style="background: rgba(255, 255, 255, 0.1); padding: 20px; border-radius: 12px; margin-bottom: 20px;">
-                        <h3 style="margin-bottom: 15px; font-size: 18px;">大会状態</h3>
-                        <div id="tournament-status-display" style="padding: 15px; background: rgba(81, 207, 102, 0.2); border: 2px solid #51cf66; border-radius: 8px; text-align: center; font-size: 20px; font-weight: bold; color: #51cf66;">
-                            🟢 進行中
-                        </div>
-                    </div>
-                    
-                    <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-                        <button id="toggle-tournament-btn" class="btn btn-primary" onclick="toggleTournamentStatus()" style="flex: 1; padding: 15px; font-size: 16px;">
-                            ⏸️ 大会を終了
-                        </button>
-                        <button class="btn btn-success" onclick="exportResults()" style="flex: 1; padding: 15px; font-size: 16px;">
-                            📊 結果をエクスポート
-                        </button>
-                    </div>
-                    
-                    <div style="background: rgba(255, 107, 107, 0.1); padding: 20px; border-radius: 12px; border: 2px solid rgba(255, 107, 107, 0.5);">
-                        <h3 style="margin-bottom: 10px; color: #ff6b6b;">⚠️ 危険な操作</h3>
-                        <p style="font-size: 13px; color: var(--heading-color); margin-bottom: 15px;">
-                            この操作は取り消せません。慎重に実行してください。
-                        </p>
-                        <button class="btn btn-danger" onclick="deleteTournament()" style="width: 100%; padding: 15px; font-size: 16px;">
-                            🗑️ 大会を削除
-                        </button>
-                    </div>
-                </div>
+                <details id="delete-tournament-section" style="display:none; margin:20px 0">
+                    <summary style="cursor:pointer; padding:12px">大会の削除</summary>
+                    <p>選手と検量記録も削除されます。取り消せません。</p>
+                    <button class="btn btn-danger" onclick="deleteTournament()">大会を削除</button>
+                </details>
 
                 <!-- テーマカスタマイズ -->
                 <div class="card">

@@ -11,9 +11,16 @@ import {
 } from './src/ranking-core.js'
 
 // Supabase接続（新しいプロジェクト）
-const supabaseUrl = 'https://pkjvdtvomqzcnfhkqven.supabase.co';
+const useTestAuth = __TAIKAI_TEST_AUTH__;
+const supabaseUrl = __TAIKAI_URL__;
+if (!useTestAuth && location.hostname.endsWith('.taikai-kensundoudekka.pages.dev')) {
+    throw new Error('本番用ビルドはプレビューURLでは使用できません');
+}
 const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBranZkdHZvbXF6Y25maGtxdmVuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA3NDU2MjYsImV4cCI6MjA4NjMyMTYyNn0.Wn-igVmMwRbmR9ph5uNC4_HdOdclEccqNQWimRP-C38';
-const client = createClient(supabaseUrl, supabaseKey);
+const testClient = () => createClient(supabaseUrl, __TAIKAI_TEST_KEY__, {
+    auth: { persistSession: false, detectSessionInUrl: false, storageKey: crypto.randomUUID() }
+});
+let client = useTestAuth ? testClient() : createClient(supabaseUrl, supabaseKey);
 
 // グローバル状態
 let AUTH_LEVEL = 0; // 0: Guest, 1: Staff, 2: Admin
@@ -189,6 +196,10 @@ async function openTournament(tournamentId) {
     }
     
     CONFIG = data;
+    if (useTestAuth) {
+        document.getElementById('operator-email-group').style.display = 'block';
+        document.getElementById('password-input').placeholder = 'アカウントのパスワード';
+    }
     console.log('✅ 大会情報取得:', CONFIG);
     console.log('📋 大会ルール:', CONFIG.rule_type);
     console.log('📊 リミット匹数:', CONFIG.limit_count);
@@ -276,11 +287,12 @@ window.toggleRealtimeUpdate = function() {
     
     if (REALTIME_ENABLED) {
         refreshBtn.style.display = 'none';
-        showToast('✅ リアルタイム更新: ON');
+        loadRanking();
+        showToast('✅ 自動更新: ON');
         console.log('📡 リアルタイム更新: ON');
     } else {
         refreshBtn.style.display = 'inline-block';
-        showToast('⏸️ リアルタイム更新: OFF（手動更新モード）');
+        showToast('⏸️ 自動更新: OFF（手動更新モード）');
         console.log('⏸️ リアルタイム更新: OFF');
     }
 }
@@ -290,7 +302,7 @@ window.manualRefreshRanking = async function() {
     showToast('🔄 更新中...');
     await loadRanking();
     if (AUTH_LEVEL > 0) await loadHistory();
-    showToast('✅ 更新しました');
+    if (rankingVisible) showToast('✅ 更新しました');
 }
 
 // ===================================
@@ -397,10 +409,44 @@ function updateModeDisplay(activeTab = 'ranking') {
 // ===================================
 // ログイン
 // ===================================
-window.login = function() {
+window.login = async function() {
     const password = document.getElementById('password-input').value;
     
-    if (password === CONFIG.password) {
+    if (useTestAuth) {
+        const button = document.getElementById('operator-login');
+        if (button.disabled || AUTH_LEVEL) return;
+        button.disabled = true;
+        const candidate = testClient();
+        try {
+            const email = document.getElementById('operator-email').value.trim();
+            const { data, error } = await candidate.auth.signInWithPassword({ email, password });
+            if (error || !data.user) {
+                showToast('ログインできません。入力内容と接続を確認してください', true);
+                return;
+            }
+            const membership = await candidate.from('tournament_members').select('role')
+                .eq('tournament_id', CURRENT_TOURNAMENT_ID).eq('user_id', data.user.id).maybeSingle();
+            if (membership.error) throw membership.error;
+            const role = membership.data?.role;
+            if (role !== 'admin' && role !== 'staff') {
+                showToast('この大会の運営権限がありません', true);
+                return;
+            }
+            client = candidate;
+            AUTH_LEVEL = role === 'admin' ? 2 : 1;
+            document.getElementById('password-input').value = '';
+            updateLoginStatus(role === 'admin' ? '管理者' : '運営スタッフ');
+        } catch {
+            showToast('大会の運営権限を確認できませんでした', true);
+            return;
+        } finally {
+            try {
+                if (client !== candidate) await candidate.auth.signOut({ scope: 'local' });
+            } finally {
+                button.disabled = false;
+            }
+        }
+    } else if (password === CONFIG.password) {
         AUTH_LEVEL = 2;
         showToast('✅ 管理者としてログイン');
         updateLoginStatus('管理者');
@@ -420,7 +466,7 @@ window.login = function() {
     document.getElementById('input-form').style.display = 'block';
     
     // 管理者・運営スタッフの場合、専用UIを表示
-    if (AUTH_LEVEL >= 1) {
+    if (AUTH_LEVEL >= (useTestAuth ? 2 : 1)) {
         // 管理者限定の要素を表示
         document.querySelectorAll('.admin-only').forEach(el => {
             el.style.display = 'block';
@@ -443,7 +489,14 @@ window.login = function() {
 // ログアウト
 window.logout = function() {
     // カスタム確認ダイアログ（トースト風）
-    showConfirmDialog('ログアウトしますか？', () => {
+    showConfirmDialog('ログアウトしますか？', async () => {
+        if (useTestAuth) {
+            const { error } = await client.auth.signOut({ scope: 'local' });
+            if (error) {
+                showToast('ログアウトできませんでした。接続を確認してください', true);
+                return;
+            }
+        }
         AUTH_LEVEL = 0;
         
         // リアルタイム購読を解除
@@ -841,6 +894,8 @@ window.onZekkenInput = function() {
 // 釣果登録
 // ===================================
 window.registerCatch = async function() {
+    const button = document.getElementById('register-catch');
+    if (button.disabled) return;
     if (AUTH_LEVEL === 0) {
         showToast('ログインが必要です', true);
         return;
@@ -881,20 +936,25 @@ window.registerCatch = async function() {
     }
     const playerName = player.name;
     
-    // データベースに登録（確認ダイアログなし）
-    const { error } = await client
-        .from('catches')
-        .insert({
-            tournament_id: CURRENT_TOURNAMENT_ID,
-            zekken: zekken,
-            length: length,
-            weight: weight
-        });
-    
-    if (error) {
-        console.error('❌ 登録エラー:', error);
-        showToast('登録に失敗しました', true);
+    // 保存完了時のリセットで次の選手の入力を消さないよう、登録欄だけを固定する。
+    const card = button.closest('.card');
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = '登録中…';
+    card.inert = true;
+    try {
+        const { error } = await client.from('catches').insert({
+            tournament_id: CURRENT_TOURNAMENT_ID, zekken, length, weight
+        }).abortSignal(AbortSignal.timeout(15000));
+        if (error) throw error;
+    } catch (error) {
+        console.error('登録エラー:', error);
+        showToast('登録を確認できません。再送前に更新して履歴を確認してください', true);
         return;
+    } finally {
+        card.inert = false;
+        button.disabled = false;
+        button.textContent = label;
     }
     
     console.log('✅ 登録成功');
@@ -1314,43 +1374,101 @@ function showDeleteConfirmDialog(catchId) {
 // ===================================
 // ランキング読み込み
 // ===================================
-async function loadRanking() {
-    console.log('🏆 ランキング計算開始');
-    console.log('📋 現在のCONFIG:', CONFIG);
-    console.log('📊 リミット匹数:', CONFIG.limit_count);
-    console.log('🎯 大会ルール:', CONFIG.rule_type);
-    
-    // 順位非表示設定を確認（データベースから）
-    const isRankingHidden = CONFIG.hide_ranking === true;
-    console.log('🔒 順位非表示設定:', isRankingHidden, '(CONFIG.hide_ranking:', CONFIG.hide_ranking, ')');
-    
-    // 管理者以外で順位が非表示の場合
-    if (isRankingHidden && AUTH_LEVEL < 2) {
-        console.log('🚫 順位は非表示に設定されています（管理者以外）');
-        document.getElementById('ranking-list').style.display = 'none';
-        document.getElementById('ranking-hidden-message').style.display = 'block';
-        document.getElementById('show-more-btn').style.display = 'none';
-        
-        // 特別賞も非表示
-        document.getElementById('biggest-fish-list').innerHTML = '<div class="empty-state">順位発表までお待ちください</div>';
-        document.getElementById('smallest-fish-list').innerHTML = '<div class="empty-state">順位発表までお待ちください</div>';
-        document.getElementById('total-count-list').innerHTML = '<div class="empty-state">順位発表までお待ちください</div>';
+let rankingVisible = false;
+let visibilityRequest = 0;
+let rankingRequest = 0;
+let detailGeneration = 0;
+let lastRankingRead = 0;
+let pendingScores = 0;
+let pendingCheck = 0;
+
+function concealRanking(title, message) {
+    rankingRequest++;
+    pendingScores = 0;
+    detailGeneration++;
+    rankingVisible = false;
+    FULL_RANKING = [];
+    biggestPrizeCatches = [];
+    document.querySelectorAll('#player-detail-modal').forEach(el => el.remove());
+    for (const id of ['ranking-list', 'biggest-fish-list', 'smallest-fish-list', 'total-count-list']) {
+        document.getElementById(id).replaceChildren();
+    }
+    for (const id of ['ranking-list', 'show-more-btn', 'tournament-summary']) {
+        document.getElementById(id).style.display = 'none';
+    }
+    document.querySelector('.prize-grid').style.display = 'none';
+    const notice = document.getElementById('ranking-hidden-message');
+    notice.querySelector('h3').textContent = title;
+    notice.querySelector('p').textContent = message;
+    notice.style.display = 'block';
+}
+
+function rankingUnavailable() {
+    concealRanking('通信を確認しています', '接続が戻ると、順位の公開状態を確認して自動で表示します。');
+}
+
+// Publication checks run even when the viewer pauses score updates.
+setInterval(() => {
+    if (CONFIG.id && !document.hidden && !pendingCheck) loadRanking(true);
+}, 5000);
+
+document.addEventListener('visibilitychange', () => {
+    if (!CURRENT_TOURNAMENT_ID) return;
+    if (document.hidden && AUTH_LEVEL < 2) {
+        visibilityRequest++;
+        concealRanking('公開状態を確認中です', 'しばらくお待ちください。');
+    } else if (!document.hidden) {
+        loadRanking();
+    }
+});
+window.addEventListener('offline', () => {
+    if (!CURRENT_TOURNAMENT_ID) return;
+    visibilityRequest++;
+    rankingUnavailable();
+});
+window.addEventListener('online', () => {
+    if (CURRENT_TOURNAMENT_ID) loadRanking();
+});
+
+async function loadRanking(pollOnly = false) {
+    if (!CURRENT_TOURNAMENT_ID || (document.hidden && AUTH_LEVEL < 2)) return;
+    const check = ++visibilityRequest;
+    pendingCheck = check;
+    const status = await client.from('tournaments').select('hide_ranking')
+        .eq('id', CURRENT_TOURNAMENT_ID).single()
+        .abortSignal(AbortSignal.timeout(4500));
+    if (pendingCheck === check) pendingCheck = 0;
+    if (check !== visibilityRequest) return;
+    if (status.error || typeof status.data?.hide_ranking !== 'boolean') {
+        rankingUnavailable();
         return;
     }
-    
-    // 管理者または順位が表示される場合
+    CONFIG.hide_ranking = status.data.hide_ranking;
+    if (AUTH_LEVEL === 2 && !document.getElementById('hide-ranking').disabled) renderPublication();
+    if (CONFIG.hide_ranking && AUTH_LEVEL < 2) {
+        concealRanking('順位は現在非表示です', '公開されると、この画面に順位と特別賞が自動で表示されます。');
+        return;
+    }
+    if (pollOnly && (pendingScores || (rankingVisible && (!REALTIME_ENABLED || Date.now() - lastRankingRead < 30000)))) return;
+
+    // A delayed score response must never restore a concealed ranking.
+    const request = ++rankingRequest;
+    pendingScores = request;
+    const { data, error } = await client.from('catches').select('*')
+        .eq('tournament_id', CURRENT_TOURNAMENT_ID)
+        .abortSignal(AbortSignal.timeout(10000));
+    if (request !== rankingRequest) return;
+    pendingScores = 0;
+    if (error) {
+        rankingUnavailable();
+        return;
+    }
+    rankingVisible = true;
+    lastRankingRead = Date.now();
     document.getElementById('ranking-list').style.display = 'block';
     document.getElementById('ranking-hidden-message').style.display = 'none';
-    
-    const { data, error } = await client
-        .from('catches')
-        .select('*')
-        .eq('tournament_id', CURRENT_TOURNAMENT_ID);
-    
-    if (error) {
-        console.error('❌ ランキング読み込みエラー:', error);
-        return;
-    }
+    document.getElementById('tournament-summary').style.display = '';
+    document.querySelector('.prize-grid').style.display = '';
     
     const catches = data || [];
     console.log('📊 釣果データ:', catches.length, '件');
@@ -1427,7 +1545,7 @@ async function loadRanking() {
     });
     
     // ソート（rule_typeが主ソート）
-    const ruleType = CONFIG.rule_type || 'max_len';
+    const ruleType = rankingRule();
     const sort1 = CONFIG.sort1 || null;
     const sort2 = CONFIG.sort2 || null;
     const sort3 = CONFIG.sort3 || null;
@@ -1497,8 +1615,7 @@ function updateTournamentSummary(catches, scoredPlayersCount) {
     catchesEl.textContent = `${catches.length}枚`;
     updatedEl.textContent = latestCatch ? formatSummaryTime(latestCatch.created_at) : '-';
     
-    const ruleType = CONFIG.rule_type || 'limit_total_len';
-    const ruleLabel = SORT_OPTIONS[ruleType] || 'リミット合計長寸';
+    const ruleLabel = rankingRuleLabel();
     const limitText = CONFIG.limit_count > 0 ? ` / ${CONFIG.limit_count}匹リミット` : ' / 無制限';
     ruleEl.textContent = `${ruleLabel}${limitText}`;
 }
@@ -1745,7 +1862,7 @@ function isLightTheme() {
 
 // 大会順位を表示
 function renderMainRanking(ranking, playerMap) {
-    const ruleType = CONFIG.rule_type || 'max_len';
+    const ruleType = rankingRule();
     const sort1 = CONFIG.sort1 || null;
     const sort2 = CONFIG.sort2 || null;
     const limitCount = CONFIG.limit_count || 0;
@@ -1793,7 +1910,7 @@ function renderMainRanking(ranking, playerMap) {
         }
         
         // ルールのラベルにリミット匹数を追加
-        let ruleLabel = SORT_OPTIONS[ruleType];
+        let ruleLabel = rankingRuleLabel();
         if ((ruleType === 'limit_total_len' || ruleType === 'limit_weight') && limitCount > 0) {
             ruleLabel += ` (${limitCount}匹)`;
         }
@@ -2459,6 +2576,15 @@ window.deletePlayer = async function(zekken) {
 // ===================================
 
 // ソート選択肢の定義
+function rankingRule() {
+    return CONFIG.rule_type || 'max_len';
+}
+
+function rankingRuleLabel() {
+    const key = rankingRule();
+    return SORT_OPTIONS[key === 'max_len' ? 'one_max_len' : key] || '集計ルール未確認';
+}
+
 const SORT_OPTIONS = {
     // 大会ルール用
     'limit_total_len': 'リミット合計長寸',
@@ -2578,24 +2704,7 @@ async function loadTournamentSettings() {
     
     console.log('🏆 特別賞設定:', { show_biggest_fish: CONFIG.show_biggest_fish, show_smallest_fish: CONFIG.show_smallest_fish, show_total_count: CONFIG.show_total_count });
     
-    // 順位非表示設定を復元（デフォルトはfalse）
-    CONFIG.hide_ranking = CONFIG.hide_ranking === true;
-    
-    const hideRankingCheckbox = document.getElementById('hide-ranking');
-    if (hideRankingCheckbox) {
-        hideRankingCheckbox.checked = CONFIG.hide_ranking;
-    }
-    
-    // 管理者の場合、非表示通知を表示
-    if (AUTH_LEVEL === 2) {
-        const notice = document.getElementById('ranking-hidden-notice');
-        if (notice) {
-            notice.style.display = CONFIG.hide_ranking ? 'block' : 'none';
-        }
-    }
-    
-    console.log('🔒 順位非表示設定:', CONFIG.hide_ranking);
-    
+    renderPublication();
     // 初期選択肢を設定
     updateSortOptions();
     
@@ -2692,15 +2801,11 @@ window.updateTournamentSettings = async function() {
     const showSmallestFish = document.getElementById('show-smallest-fish').checked;
     const showTotalCount = document.getElementById('show-total-count').checked;
     
-    // 順位非表示設定を取得
-    const hideRanking = document.getElementById('hide-ranking').checked;
-    
     // localStorageに保存（特別賞のみ）
     localStorage.setItem(`${CURRENT_TOURNAMENT_ID}_show_biggest_fish`, showBiggestFish);
     localStorage.setItem(`${CURRENT_TOURNAMENT_ID}_show_smallest_fish`, showSmallestFish);
     localStorage.setItem(`${CURRENT_TOURNAMENT_ID}_show_total_count`, showTotalCount);
     
-    console.log('💾 順位非表示設定を保存:', hideRanking);
     
     // バリデーション: 同じ項目が選択されていないかチェック
     const selectedItems = [sort1, sort2, sort3].filter(v => v !== '');
@@ -2711,7 +2816,7 @@ window.updateTournamentSettings = async function() {
         return;
     }
     
-    console.log('💾 設定保存:', { ruleType, limitCount, sort1, sort2, sort3, showBiggestFish, showSmallestFish, showTotalCount, hideRanking });
+    console.log('💾 設定保存:', { ruleType, limitCount, sort1, sort2, sort3, showBiggestFish, showSmallestFish, showTotalCount });
     console.log('💾 更新条件:', { id: CURRENT_TOURNAMENT_ID });
     console.log('💾 更新前のCONFIG.limit_count:', CONFIG.limit_count);
     
@@ -2722,8 +2827,7 @@ window.updateTournamentSettings = async function() {
             limit_count: limitCount,
             sort1: sort1 || null,
             sort2: sort2 || null,
-            sort3: sort3 || null,
-            hide_ranking: hideRanking
+            sort3: sort3 || null
         })
         .eq('id', CURRENT_TOURNAMENT_ID)
         .select();
@@ -2767,7 +2871,6 @@ window.updateTournamentSettings = async function() {
     CONFIG.show_biggest_fish = showBiggestFish;
     CONFIG.show_smallest_fish = showSmallestFish;
     CONFIG.show_total_count = showTotalCount;
-    CONFIG.hide_ranking = hideRanking;
     console.log('✅ 再取得後のCONFIG:', CONFIG);
     
     showToast('✅ 設定を保存しました');
@@ -2895,25 +2998,14 @@ window.toggleTournamentStatus = async function() {
 }
 
 function updateTournamentStatusDisplay() {
+    document.getElementById('delete-tournament-section').style.display = 'block';
+    renderPublication();
     const isEnded = CONFIG.is_ended || false;
     const statusDisplay = document.getElementById('tournament-status-display');
     const toggleBtn = document.getElementById('toggle-tournament-btn');
     
-    if (isEnded) {
-        statusDisplay.innerHTML = '🔴 終了';
-        statusDisplay.style.background = 'rgba(255, 107, 107, 0.2)';
-        statusDisplay.style.borderColor = '#ff6b6b';
-        statusDisplay.style.color = '#ff6b6b';
-        toggleBtn.innerHTML = '▶️ 大会を再開';
-        toggleBtn.style.background = 'linear-gradient(135deg, #51cf66 0%, #37b24d 100%)';
-    } else {
-        statusDisplay.innerHTML = '🟢 進行中';
-        statusDisplay.style.background = 'rgba(81, 207, 102, 0.2)';
-        statusDisplay.style.borderColor = '#51cf66';
-        statusDisplay.style.color = '#51cf66';
-        toggleBtn.innerHTML = '⏸️ 大会を終了';
-        toggleBtn.style.background = 'linear-gradient(135deg, #ffd93d 0%, #ff6b6b 100%)';
-    }
+    statusDisplay.textContent = isEnded ? '終了' : '進行中';
+    toggleBtn.textContent = isEnded ? '大会を再開' : '大会を終了';
 }
 
 function updateInputFormVisibility() {
@@ -3029,13 +3121,7 @@ window.exportResults = async function() {
         csv += '【大会情報】\n';
         csv += `大会名,"${CONFIG.name || '釣り大会'}"\n`;
         csv += `作成日,${new Date().toLocaleDateString('ja-JP')}\n`;
-        const ruleTypes = {
-            'limit_total_len': 'リミット合計長寸',
-            'limit_weight': 'リミット合計重量',
-            'total_count': '総枚数',
-            'total_weight': '総重量'
-        };
-        const ruleText = ruleTypes[CONFIG.rule_type] || 'リミット合計長寸';
+        const ruleText = rankingRule() === 'total_count' ? '総枚数' : rankingRuleLabel();
         const limitText = CONFIG.limit_count > 0 ? `${CONFIG.limit_count}匹` : '無制限';
         const scoredPlayerCount = new Set((allCatches || []).map(c => c.zekken)).size;
         const latestCatch = (allCatches || []).reduce((latest, item) => {
@@ -3291,13 +3377,7 @@ window.exportPDF = async function() {
         }
 
         const catches = allCatches || [];
-        const ruleTypes = {
-            'limit_total_len': 'リミット合計長寸',
-            'limit_weight': 'リミット合計重量',
-            'total_count': '総枚数',
-            'total_weight': '総重量'
-        };
-        const ruleText = ruleTypes[CONFIG.rule_type] || 'リミット合計長寸';
+        const ruleText = rankingRule() === 'total_count' ? '総枚数' : rankingRuleLabel();
         const limitText = CONFIG.limit_count > 0 ? `${CONFIG.limit_count}匹リミット` : '無制限';
         const title = CONFIG.name || '釣り大会';
         const createdAt = new Date().toLocaleString('ja-JP');
@@ -3349,7 +3429,7 @@ window.exportPDF = async function() {
                 `${r.zekken}番`,
                 pdfText(player.name, '未登録'),
                 pdfText(player.club),
-                formatValue(CONFIG.rule_type, r[CONFIG.rule_type]),
+                formatValue(rankingRule(), r[rankingRule()]),
                 `${r.total_count || 0}枚`,
                 `${Number(r.max_len || 0).toFixed(1)}cm`,
                 `${r.total_weight || 0}g`
@@ -3959,49 +4039,33 @@ window.createTournament = async function() {
 // 順位表示制御
 // ===================================
 
-// 順位表示の切り替え
+function renderPublication() {
+    const checkbox = document.getElementById('hide-ranking');
+    if (checkbox.disabled) return;
+    checkbox.checked = CONFIG.hide_ranking === true;
+    document.getElementById('ranking-publication').textContent = checkbox.checked ? '非表示' : '公開中';
+}
+
 window.toggleRankingVisibility = async function() {
-    if (AUTH_LEVEL !== 2) {
-        showToast('管理者権限が必要です', true);
-        document.getElementById('hide-ranking').checked = false;
-        return;
+    const checkbox = document.getElementById('hide-ranking');
+    if (AUTH_LEVEL !== 2 || checkbox.disabled) return;
+    const hidden = checkbox.checked;
+    checkbox.disabled = true;
+    document.getElementById('ranking-publication').textContent = '保存中…';
+    try {
+        const { data, error } = await client.from('tournaments')
+            .update({ hide_ranking: hidden }).eq('id', CURRENT_TOURNAMENT_ID)
+            .select('hide_ranking').single().abortSignal(AbortSignal.timeout(15000));
+        if (error || data?.hide_ranking !== hidden) throw error || new Error('Publication not saved');
+        CONFIG.hide_ranking = hidden;
+        showToast(hidden ? '順位を非表示にしました' : '順位を公開しました');
+    } catch {
+        showToast('公開設定を保存できませんでした。現在の状態を再確認します', true);
+    } finally {
+        checkbox.disabled = false;
+        renderPublication();
     }
-    
-    const hideRanking = document.getElementById('hide-ranking').checked;
-    
-    console.log('🔒 順位非表示設定を更新:', hideRanking);
-    
-    // データベースに即座に保存
-    const { data, error } = await client
-        .from('tournaments')
-        .update({ hide_ranking: hideRanking })
-        .eq('id', CURRENT_TOURNAMENT_ID)
-        .select();
-    
-    if (error) {
-        console.error('❌ 順位非表示設定の保存エラー:', error);
-        showToast('❌ 設定の保存に失敗しました', true);
-        return;
-    }
-    
-    // CONFIGを更新
-    CONFIG.hide_ranking = hideRanking;
-    console.log('✅ CONFIG更新:', CONFIG);
-    
-    // 管理者通知を更新
-    const notice = document.getElementById('ranking-hidden-notice');
-    if (notice) {
-        notice.style.display = hideRanking ? 'block' : 'none';
-    }
-    
-    if (hideRanking) {
-        showToast('🔒 順位表を非表示にしました（参加者から見えません）');
-        console.log('🔒 順位非表示に設定');
-    } else {
-        showToast('🔓 順位表を表示に戻しました');
-        console.log('🔓 順位表示に設定');
-    }
-    
+
     // 順位表を再読み込み（管理者は常に表示、参加者は非表示）
     await loadRanking();
 }
@@ -4050,6 +4114,8 @@ console.log('💡 ヒント: testSupabaseConnection() を実行して接続を�
 
 // 選手の詳細を表示
 window.showPlayerDetail = async function(zekken) {
+    if (!rankingVisible) return;
+    const generation = detailGeneration;
     console.log('📊 選手詳細表示:', zekken);
     
     // 選手情報を取得
@@ -4073,6 +4139,7 @@ window.showPlayerDetail = async function(zekken) {
         return;
     }
     
+    if (!rankingVisible || generation !== detailGeneration) return;
     // 統計を計算
     const stats = calculatePlayerStats(catches);
     
